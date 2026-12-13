@@ -97,6 +97,7 @@ input[type=password],input[type=text]{width:100%;max-width:none;margin-top:6px}
 #start p{opacity:.75;margin:10px 0 26px;max-width:320px}
 #start ul{text-align:left;font-size:13px;opacity:.8;margin:0 0 26px 18px;max-width:300px}
 #start .btn{max-width:300px}
+.plan{padding:12px;border-radius:14px;background:#1c1c20;margin-bottom:10px;border:1px solid #2a2a30}.plan b{color:var(--gold)}.plan p{font-size:13px;opacity:.85;margin-top:4px}.plan.on{border-color:var(--gold)}
 #err{color:var(--bad);font-size:13px;margin-top:14px;max-width:320px}
 </style>
 </head>
@@ -108,6 +109,7 @@ input[type=password],input[type=text]{width:100%;max-width:none;margin-top:6px}
   <button class="ib glass" id="bSet" aria-label="Settings">⚙︎</button>
   <div id="status" class="glass">Starting…</div>
   <div style="display:flex;gap:8px">
+    <button class="ib glass" id="bPlan" aria-label="AI plans">◎</button>
     <button class="ib glass" id="bGrid" aria-label="Grid">▦</button>
     <button class="ib glass on" id="bVoice" aria-label="Voice">🔊</button>
     <button class="ib glass" id="bFlip" aria-label="Flip camera">⟲</button>
@@ -172,6 +174,13 @@ input[type=password],input[type=text]{width:100%;max-width:none;margin-top:6px}
 </div></div>
 
 <!-- review -->
+<div class="sheet" id="sPlan"><div class="panel">
+  <h2>AI composition plans</h2>
+  <p class="note" style="margin:0 0 10px">Claude studies the scene and proposes ways to shoot it. Pick one and follow the live guide until it locks.</p>
+  <div id="planList"></div>
+  <div class="btns"><button class="btn sec" id="planOff">Clear plan</button><button class="btn sec" id="planClose">Close</button></div>
+</div></div>
+
 <div class="sheet" id="sRev"><div class="panel">
   <img id="revImg" alt="Captured photo">
   <div class="btns"><button class="btn" id="revSave">Save / Share</button><button class="btn sec" id="revCrit">Claude review</button></div>
@@ -187,6 +196,7 @@ input[type=password],input[type=text]{width:100%;max-width:none;margin-top:6px}
     <li>Pose ghosts + live body tracking</li>
     <li>Level, light, steadiness &amp; composition scoring</li>
     <li>Spoken commentary &amp; Claude director mode</li>
+    <li>◎ AI composition plans with a live lock-on guide</li>
   </ul>
   <button class="btn" id="go">Start camera</button>
   <div id="err"></div>
@@ -385,6 +395,7 @@ function evaluate(){const m=M(),out=[],people=poses.map(p=>p.map(l=>{const s=toS
         if(ps.length>=3){const ys=ps.map(q=>q[0].y),mu=ys.reduce((a,b)=>a+b)/ys.length,sd=Math.sqrt(ys.reduce((a,b)=>a+(b-mu)**2,0)/ys.length);
           out.push(C('stag','Stagger',sd>.02,'Stagger head heights — make a triangle, not a straight line',1.2))}}}}
   /* subject-specific scenes */
+  planCheck(people,out);
   if(id==='food'&&grav.ok){const p=grav.pitch;out.push(C('fang','Angle',p>78||(p>32&&p<58),'Pick a clear angle: straight overhead or 45° — in-between looks accidental',2.5))}
   if(id==='product')out.push(C('bg','Background',light.busy<9,'Busy background — use a plain wall, sheet or sky behind it',2));
   if(id==='landscape'&&light.hs>14){const hy=light.hy;out.push(C('hor','Horizon',Math.abs(hy-.5)>.09,'Horizon splits the frame in half — put it on a third line',2))}
@@ -444,6 +455,26 @@ async function askClaude(deep){if(!S.key){openSet();coachSay('Add your Anthropic
   catch(e){showClaude('Claude · error',String(e.message||e).slice(0,140),[],false);if(/auth|key|401/i.test(e.message))S.live=false}
   finally{claudeBusy=false;lastClaude=performance.now()}}
 $('#ask').onclick=()=>askClaude(true);
+let plans=[],activePlan=null;
+const SYS_PLAN=()=>`You are an international award-winning photographer. Look at this live iPhone viewfinder frame and propose 3 distinct, strong composition plans for this exact scene (e.g. rule-of-thirds portrait, low-angle hero, symmetric centre, leading lines, negative space, close detail). For each give where the MAIN SUBJECT should sit in the final frame as a box in normalized 0-1 coordinates of this portrait frame, plus how to move the camera and how to pose/arrange the subject. ${LANGNOTE()}
+Return ONLY JSON: {"subject":"what the main subject is","plans":[{"name":"2-4 words","why":"one line on why it works","camera":"camera position/height/angle/lens (e.g. 2x)","pose":"subject direction or arrangement","box":{"x":0-1,"y":0-1,"w":0-1,"h":0-1}}]}`;
+async function getPlans(){if(!S.key){openSet();return}$('#sPlan').classList.add('show');$('#planList').innerHTML='<p class="note">Claude is studying the scene…</p>';
+  const b=frameJPEG(1024);if(!b)return;
+  try{const j=await claude(SYS_PLAN(),b,ctxText(),S.deepModel,900);plans=j.plans||[];
+    $('#planList').innerHTML=`<p class="note" style="margin:0 0 8px">Subject: ${esc(j.subject||'')}</p>`+plans.map((p,i)=>`<div class="plan${activePlan===p?' on':''}" data-i="${i}"><b>${i+1}. ${esc(p.name)}</b><p>${esc(p.why)}</p><p>📷 ${esc(p.camera)}</p><p>🧍 ${esc(p.pose)}</p></div>`).join('');
+    document.querySelectorAll('.plan').forEach(el=>el.onclick=()=>{activePlan=plans[+el.dataset.i];$('#sPlan').classList.remove('show');showClaude('Plan · '+activePlan.name,activePlan.camera,[activePlan.pose],false);speak(activePlan.name+'. '+activePlan.camera+'. '+activePlan.pose,true)});
+  }catch(e){$('#planList').innerHTML=`<p class="note">Couldn't get plans: ${esc(e.message)}</p>`}}
+$('#bPlan').onclick=getPlans;$('#planClose').onclick=()=>$('#sPlan').classList.remove('show');$('#planOff').onclick=()=>{activePlan=null;$('#sPlan').classList.remove('show')};
+function drawPlan(w,h){if(!activePlan||!activePlan.box)return;const b=activePlan.box,ok=S._planOk;ctx.strokeStyle=ok?'#4ADE80':'#E8C547';ctx.lineWidth=3;ctx.setLineDash(ok?[]:[10,8]);ctx.strokeRect(b.x*w,b.y*h,b.w*w,b.h*h);ctx.setLineDash([]);
+  ctx.fillStyle=ctx.strokeStyle;ctx.font='700 12px -apple-system,system-ui';ctx.fillText((ok?'✓ ':'')+activePlan.name,b.x*w+6,b.y*h-6)}
+function planCheck(people,out){if(!activePlan||!activePlan.box){S._planOk=false;return}const b=activePlan.box;if(!people.length){S._planOk=false;return}
+  const P=people[0].filter(p=>p.v>.4&&p.x>-0.2&&p.x<1.2);if(P.length<4)return;const xs=P.map(p=>p.x),ys=P.map(p=>p.y);
+  let x0=Math.min(...xs),x1=Math.max(...xs),y0=Math.min(...ys),y1=Math.max(...ys);const hd=(y1-y0)*.08;y0-=hd;
+  const cx=(x0+x1)/2,cy=(y0+y1)/2,tx=b.x+b.w/2,ty=b.y+b.h/2,sz=(y1-y0)/(b.h||.5);let msg=null;
+  if(sz<.82)msg='Plan: step closer to fill the box';else if(sz>1.2)msg='Plan: step back a little';
+  else if(cx<tx-.06)msg='Plan: pan the phone left';else if(cx>tx+.06)msg='Plan: pan the phone right';
+  else if(cy<ty-.06)msg='Plan: tilt the phone up slightly';else if(cy>ty+.06)msg='Plan: tilt the phone down slightly';
+  S._planOk=!msg;out.push(C('plan','Plan',!msg,msg||'',3.5))}
 
 /* ---------- CAPTURE ---------- */
 function capture(){const c=crop();if(!c)return;const cv=document.createElement('canvas');cv.width=Math.round(c.w);cv.height=Math.round(c.h);const x=cv.getContext('2d');
@@ -513,6 +544,7 @@ function loop(t){requestAnimationFrame(loop);const dpr=devicePixelRatio||1,w=W()
   if(S.ghost&&m.poses)m.poses[poseIdx].f.forEach(f=>drawGhost(f,w,h));
   if(m.guide)drawGuide(m.guide,w,h);
   if(S.skel)drawSkel(w,h);
+  drawPlan(w,h);
   drawLevel(w,h);
   if(S.live&&S.key&&!claudeBusy&&t-lastClaude>S.liveInt*1000&&!$('#sRev').classList.contains('show')&&!$('#sSet').classList.contains('show'))askClaude(false)}
 
